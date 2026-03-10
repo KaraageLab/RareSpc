@@ -9,11 +9,11 @@
 
         private static readonly ushort[] PitchTable = [0x0000,
             // C    C#/Db   D       D#/Eb   E       F       F#/Gb   G       G#/Ab   A       A#/Bb   B   
-            0x0200, 0x021e, 0x023f, 0x0261, 0x0285, 0x02ab, 0x02d4, 0x02ff, 0x032d, 0x035d, 0x0390, 0x03c7, // oct.1
-            0x0400, 0x043d, 0x047d, 0x04c2, 0x050a, 0x0557, 0x05a8, 0x05fe, 0x065a, 0x06ba, 0x0721, 0x078d, // oct.2
-            0x0800, 0x087a, 0x08fb, 0x0984, 0x0a14, 0x0aae, 0x0b50, 0x0bfd, 0x0cb3, 0x0d74, 0x0e41, 0x0f1a, // oct.3
-            0x1000, 0x10f4, 0x11f6, 0x1307, 0x1429, 0x155c, 0x16a1, 0x17f9, 0x1966, 0x1ae9, 0x1c82, 0x1e34, // oct.4
-            0x2000, 0x21e7, 0x23eb, 0x260e, 0x2851, 0x2ab7, 0x2d41, 0x2ff2, 0x32cc, 0x35d1, 0x3904, 0x3c68, // oct.5
+            0x0200, 0x021e, 0x023f, 0x0261, 0x0285, 0x02ab, 0x02d4, 0x02ff, 0x032d, 0x035d, 0x0390, 0x03c7, // oct.3
+            0x0400, 0x043d, 0x047d, 0x04c2, 0x050a, 0x0557, 0x05a8, 0x05fe, 0x065a, 0x06ba, 0x0721, 0x078d, // oct.4
+            0x0800, 0x087a, 0x08fb, 0x0984, 0x0a14, 0x0aae, 0x0b50, 0x0bfd, 0x0cb3, 0x0d74, 0x0e41, 0x0f1a, // oct.5
+            0x1000, 0x10f4, 0x11f6, 0x1307, 0x1429, 0x155c, 0x16a1, 0x17f9, 0x1966, 0x1ae9, 0x1c82, 0x1e34, // oct.6
+            0x2000, 0x21e7, 0x23eb, 0x260e, 0x2851, 0x2ab7, 0x2d41, 0x2ff2, 0x32cc, 0x35d1, 0x3904, 0x3c68, // oct.7
             0x3fff];    // $11e1
 
         private readonly Spc700 spc = new();
@@ -51,11 +51,31 @@
         /// <summary>
         /// $4b8: ローダー
         /// </summary>
+        public void Upload()
+        {
+            while (true)
+            {
+                byte sync = spc.CpuIO0;     // $4ba
+                while (sync == lastCommand) // $4bc
+                    sync = spc.CpuIO0;
+
+                lastCommand = sync;     // $4c1
+                if (!sync.GetFlag(0)) break;    // $4c4, $4c6
+                ushort targetAddr = (ushort)(spc.CpuIO2 | (spc.CpuIO3 << 8));
+                // ram[targetAddr] = spc.CpuIO1;    // $4c8
+                spc.CpuIO0 = sync;      // $4cc
+            }
+            Boot(); // $4d3: jmp [$00f6+x]
+        }
+
+        /// <summary>
+        /// $4b8: ローダー
+        /// </summary>
         public void Play(byte* sequenceData, byte* sfxData)
         {
             this.sequenceData = sequenceData;
             this.sfxData = sfxData;
-            Boot(); // $4d3: jmp [$00f6+x] (これで合ってるかは要検証)
+            Boot(); // $4d3: jmp [$00f6+x]
         }
 
         /// <summary>
@@ -345,6 +365,7 @@
                 // 音符
                 // $7c9
                 int noteNo = voice.Transpose + note;    // $7c9
+                noteNo &= 0x7f;
                 int pitch = PitchTable[noteNo];         // $7de, $80f
                 if (voice.Tuning != 0)  // $7cf
                     pitch = pitch + ((pitch * voice.Tuning) >> 10); // $7d3 - $80b
@@ -893,7 +914,7 @@
         {
             dsp.EchoOn = dsp.EchoOn.ClearFlag(voice.ID % PhysicalVoiceCount);   // $db7
             voice.Duration = 1;     // $dc3
-            voice.EchoOn = true;    // $dc5
+            voice.EchoOn = false;   // $dc5
             voice.CurrentPtr++;     // $dce
             return 1;
         }
@@ -1072,7 +1093,7 @@
                 (byte)(voice.CurrentPtr[3] << 1),   // $ec4
                 -(sbyte)voice.CurrentPtr[4],        // $ec9
                 voice.CurrentPtr[3]);   // $ebf
-            voice.CurrentPtr += 6;      // $ed1
+            voice.CurrentPtr += 5;      // $ed1
             return 1;
         }
 
@@ -1087,7 +1108,7 @@
                 (byte)(voice.CurrentPtr[3] << 1),   // $ef9
                 -(sbyte)voice.CurrentPtr[4],        // $efe
                 voice.CurrentPtr[3]);   // $ef4
-            voice.CurrentPtr += 6;      // $f03
+            voice.CurrentPtr += 5;      // $f03
             return 1;
         }
 

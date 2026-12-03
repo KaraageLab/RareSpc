@@ -27,7 +27,7 @@
         private byte dspFlags;      // $0f
         private readonly (sbyte l, sbyte r, ushort adsr)[] presets = new (sbyte, sbyte, ushort)[5]; // $10+x(L), $15+x(R), $1a+x(ADSR1), $1f+x(ADSR2)
         private byte driverActive;  // $24
-        private bool isMonaural;     // $25
+        private bool isMonoral;     // $25
         private short tempoAccm;    // $26, $28(carry)
         private byte tempo;         // $27
         private short sfxTempoAccm; // $29, $2b(carry)
@@ -92,7 +92,7 @@
 
             driverActive = 0;   // $5ee
             jumpCondition = 0;  // $5f1
-            isMonaural = false;  // $5f4
+            isMonoral = false;  // $5f4
             spc.Control = 0;    // $5f8 (全タイマー停止)
             spc.CpuIO1 = 0xff;  // $5cb (待機状態である旨をS-CPUへ通知)
 
@@ -130,11 +130,11 @@
                             goto label_64f; // $632: bra $064f
 
                         case 0xfc:      // $621
-                            isMonaural = commandParam != 0;  // $634
+                            isMonoral = commandParam != 0;  // $634
                             goto label_64f; // $639: bra $064f
 
                         default:        // $625
-                            PlaySfx(command, commandParam); // $628: cal $1173
+                            PlaybackSfx(command, commandParam); // $628: cal $1173
                             goto label_64b; // $62b: bra $064b
                     }
                 }
@@ -185,34 +185,34 @@
 
                     // $690
                     byte fadeOffset = (byte)fadeVol;
-                    dsp.MasterVolumeL = (sbyte)Math.Max(0, (byte)mvolL - fadeOffset); // $69e
-                    dsp.MasterVolumeR = (sbyte)Math.Max(0, (byte)mvolR - fadeOffset); // $6ae
-                    dsp.EchoVolumeL = (sbyte)Math.Max(0, (byte)evolL - fadeOffset);   // $6be
-                    dsp.EchoVolumeR = (sbyte)Math.Max(0, (byte)evolR - fadeOffset);   // $6ce
-                }
-            }
-
-        voice_loop:
-            for (int i = 0; i < PhysicalVoiceCount; i++)    // $6de
-            {
-                // $6de
-                if (tempoAccm < 0x100)  // $6e0
-                    ProcLfo(voices[i]); // $6e4
-                else
-                {
-                    // $6e9
-                    while (ProcSequence(voices[i]) != 0) { }
+                    dsp.MasterVolumeL = (sbyte)Math.Max(0, mvolL - fadeOffset); // $69e
+                    dsp.MasterVolumeR = (sbyte)Math.Max(0, mvolR - fadeOffset); // $6ae
+                    dsp.EchoVolumeL = (sbyte)Math.Max(0, evolL - fadeOffset);   // $6be
+                    dsp.EchoVolumeR = (sbyte)Math.Max(0, evolR - fadeOffset);   // $6ce
                 }
 
-                // $6f0
-                if (voices[i].IsSfxActive)
+            voice_loop:
+                for (int i = 0; i < PhysicalVoiceCount; i++)    // $6de
                 {
-                    if (sfxTempoAccm < 0x100)   // $6fb
-                        ProcLfo(voices[i + 8]); // $6ff
+                    // $6de
+                    if (tempoAccm < 0x100)  // $6e0
+                        ProcLfo(voices[i]); // $6e4
                     else
                     {
-                        // $704
-                        while (ProcSequence(voices[i + 8]) != 0) { }
+                        // $6e9
+                        while (ProcSequence(voices[i]) != 0) { }
+                    }
+
+                    // $6f0
+                    if (voices[i].IsSfxActive)
+                    {
+                        if (sfxTempoAccm < 0x100)   // $6fb
+                            ProcLfo(voices[i]); // $6ff
+                        else
+                        {
+                            // $704
+                            while (ProcSequence(voices[i + 8]) != 0) { }
+                        }
                     }
                 }
             }
@@ -257,7 +257,7 @@
                 case 1:     // $755
                     if (voice.IsSfxActive)  // $76f, $773
                         break;  // $771, $776: bra $0780
-                    dsp.KeyOff = (byte)(1 << (voice.ID % PhysicalVoiceCount));  // $778
+                    dsp.KeyOff = dsp.KeyOff.SetFlag(voice.ID % PhysicalVoiceCount); // $778
                     break;  // -> $780 (fallthrough)
 
                 case unchecked((ushort)-1):     // $759
@@ -278,7 +278,7 @@
         /// </summary>
         private int ProcSeqCmd(VoiceParams voice)
         {
-            sbyte cmd = (sbyte)*voice.SequencePtr;   // $786
+            sbyte cmd = (sbyte)*voice.CurrentPtr;   // $786
             if (cmd >= 0)   // $792
             {
                 // 0x00-0x7f: コマンドイベント
@@ -292,7 +292,7 @@
                     0x04 => Call(voice),
                     0x05 => Return(voice),
                     0x06 => EnableDefaultDuration(voice),
-                    0x07 => DisableDefaultDuration(voice),
+                    0x07 => DisableDefautDuration(voice),
                     0x08 => EnablePitchBendUp(voice),
                     0x09 => EnablePitchBendDown(voice),
                     0x0a => DisablePitchBend(voice),
@@ -305,7 +305,7 @@
                     0x11 => SetMasterVolume(voice),
                     0x12 => Detune(voice),
                     0x13 => Transpose(voice),
-                    0x14 => TransposeRelative(voice),
+                    0x14 => RelativeTranspose(voice),
                     0x15 => SetEchoParams(voice),
                     0x16 => EchoOn(voice),
                     0x17 => EchoOff(voice),
@@ -323,8 +323,8 @@
                     0x23 => LoadPreset3(voice),
                     0x24 => LoadPreset4(voice),
                     0x25 => LoadPreset5(voice),
-                    0x26 => EnableSimplePitchBendDown(voice),
-                    0x27 => EnableSimplePitchBendUp(voice),
+                    0x26 => EnablePitchBendDown2(voice),
+                    0x27 => EnablePitchBendUp2(voice),
                     0x28 => SetInstrumentAndVolume(voice),
                     0x29 => FadeOut(voice),
                     0x2a => SetTimer0(voice),
@@ -356,7 +356,7 @@
                 // 休符
                 if (!voice.IsSfxActive)  // $7a9
                 {
-                    dsp.KeyOff = (byte)(1 << (voice.ID % PhysicalVoiceCount));  // $7ae
+                    dsp.KeyOff = dsp.KeyOff.SetFlag(voice.ID % PhysicalVoiceCount); // $7ae
                     dsp.Voices[voice.ID % PhysicalVoiceCount].Pitch = 0;            // $7b6
                 }
             }
@@ -368,11 +368,7 @@
                 noteNo &= 0x7f;
                 int pitch = PitchTable[noteNo];         // $7de, $80f
                 if (voice.Tuning != 0)  // $7cf
-                {
-                    // $7d3 - $80b
-                    int delta = (byte)((pitch * Math.Abs((int)voice.Tuning)) >> 10);
-                    pitch += voice.Tuning < 0 ? -delta : delta;
-                }
+                    pitch = pitch + ((pitch * voice.Tuning) >> 10); // $7d3 - $80b
 
                 // $81a
                 if (!voice.IsSfxActive) // $821
@@ -380,25 +376,25 @@
                     dsp.Voices[voice.ID % PhysicalVoiceCount].VolumeL = voice.VolumeL;  // $829
                     dsp.Voices[voice.ID % PhysicalVoiceCount].VolumeR = voice.VolumeR;  // $830
 
-                    if (voice.EffectFlags.GetFlag(0))   // $837 
+                    if (voice.Effects.GetFlag(0))   // $837 
                     {
                         voice.PitchBendDelayCounter = voice.PitchBendDelay;             // $83e
                         voice.PitchBendCurrentTimeDelta = voice.PitchBendTimeDelta;     // $844
-                        voice.PitchBendTotalCounter = voice.PitchBendTotalCount;        // $84a
+                        voice.BitchBendTotalCounter = voice.PitchBendTotalCount;        // $84a
                         voice.PitchBendPreBendCounter = voice.PitchBendPreBendCount;    // $84f
                     }
 
-                    if (voice.EffectFlags.GetFlag(1))   // $855
+                    if (voice.Effects.GetFlag(1))   // $855
                     {
-                        voice.PitchLfoDepth = (sbyte)Math.Abs((int)voice.PitchLfoDepth);    // $85c
+                        voice.PitchLfoDepth = Math.Abs(voice.PitchLfoDepth);        // $85c
                         voice.PitchLfoCounter = (byte)(voice.PitchLfoLength >> 1);  // $867
                         voice.PitchLfoDeltaTimeCounter = voice.PitchLfoRate;        // $86d
                         voice.PitchLfoDelayCounter = voice.PitchLfoDelay;           // $872
                     }
 
-                    if (voice.EffectFlags.GetFlag(2))   // $877
+                    if (voice.Effects.GetFlag(2))   // $877
                     {
-                        voice.VolumeLfoDepth = (sbyte)Math.Abs((int)voice.VolumeLfoDepth);  // $87e
+                        voice.VolumeLfoDepth = Math.Abs(voice.VolumeLfoDepth);  // $87e
                         voice.VolumeLfoCounter = (byte)(voice.VolumeLfoLength >> 1);    // $889
                         voice.VolumeLfoDeltaTimeCounter = voice.VolumeLfoRate;  // $890
                         voice.VolumeLfoDelayCounter = voice.VolumeLfoDelay;     // $896
@@ -412,30 +408,30 @@
                     dsp.Voices[voice.ID % PhysicalVoiceCount].Adsr = voice.Adsr;                    // $8bf
                     dsp.Voices[voice.ID % PhysicalVoiceCount].Gain = 0x7f;                          // $8cd
                     dsp.KeyOff = 0;                                                                 // $8d0
-                    dsp.KeyOn = (byte)(1 << (voice.ID % PhysicalVoiceCount));                       // $8d6
+                    dsp.KeyOn = dsp.KeyOn.SetFlag(voice.ID % PhysicalVoiceCount);                   // $8d6
                 }
             }
 
             // $8de
-            if ((byte)voice.DefaultDuration != 0)   // 固定デュレーションが256の倍数だと固定デュレーション無効として扱われる(元実装のバグ)
+            if (voice.DefaultDuration != 0)
             {
                 voice.Duration = voice.DefaultDuration; // $8e6
                 // $8f0: bra $909
-                voice.SequencePtr++;     // $909
+                voice.CurrentPtr++;     // $909
             }
             else
             {
                 // $8f2
-                voice.SequencePtr++;
+                voice.CurrentPtr++;
                 if (voice.UseLongDuration)  // $8f8
                 {
-                    voice.Duration = (ushort)((voice.SequencePtr[0] << 8) | voice.SequencePtr[1]);    // $8f6, $8fd (Big Endian!!)
-                    voice.SequencePtr += 2;  // $907
+                    voice.Duration = (ushort)((voice.CurrentPtr[0] << 8) | voice.CurrentPtr[1]);    // $8f6, $8fd (Big Endian!!)
+                    voice.CurrentPtr += 2;  // $907
                 }
                 else
                 {
-                    voice.Duration = voice.SequencePtr[0];    // $8f6
-                    voice.SequencePtr++;     // $907
+                    voice.Duration = voice.CurrentPtr[0];    // $8f6
+                    voice.CurrentPtr++;     // $907
                 }
             }
         }
@@ -445,15 +441,15 @@
         /// </summary>
         private void ProcLfo(VoiceParams voice)
         {
-            if (voice.EffectFlags.GetFlag(0))
+            if (voice.Effects.GetFlag(0))
                 ProcPitchBend(voice);
 
             // $9a4
-            if (voice.EffectFlags.GetFlag(1))
+            if (voice.Effects.GetFlag(1))
                 ProcPitchLfo(voice);
 
             // $9fe
-            if (voice.EffectFlags.GetFlag(2))
+            if (voice.Effects.GetFlag(2))
                 ProcVolumeLfo(voice);
         }
 
@@ -488,8 +484,8 @@
             // $986
             if (!voice.IsSfxActive)
                 dsp.Voices[voice.ID % PhysicalVoiceCount].Pitch = voice.Pitch;  // $98b
-            voice.PitchBendTotalCounter--;                  // $99b
-            if (voice.PitchBendTotalCounter != 0) return;   //$99a
+            voice.BitchBendTotalCounter--;                  // $99b
+            if (voice.BitchBendTotalCounter != 0) return;   //$99a
             voice.PitchBendDelayCounter = 0xff;             // $99f
         }
 
@@ -559,14 +555,14 @@
         {
             voice.IsActive = false;     // $a6c
             if (!voice.IsSfxActive)     // $a6f
-                dsp.KeyOff = (byte)(1 << (voice.ID % PhysicalVoiceCount));  // $a74
+                dsp.KeyOff = dsp.KeyOff.SetFlag(voice.ID % PhysicalVoiceCount); // $a74
 
             if (voice.ID >= PhysicalVoiceCount) // $a7c
             {
                 int id = voice.ID - 8;
                 voices[id].IsSfxActive = false;             // $a81
                 dsp.NoiseOn = dsp.NoiseOn.ClearFlag(id);    // $a8e
-                dsp.EchoOn = voices[id].EchoOn           // $a9a
+                dsp.EchoOn = voice.EchoOn           // $a9a
                     ? dsp.EchoOn.SetFlag(id)        // $a9f
                     : dsp.EchoOn.ClearFlag(id);     // $aa8
             }
@@ -581,9 +577,9 @@
         {
             voice.Tuning = 0;   // $ab6
             voice.Duration = 1; // $aba
-            voice.SequencePtr++;
-            voice.Instrument = SrcnTable[*voice.SequencePtr];    // $ac0
-            voice.SequencePtr++; // $acb
+            voice.CurrentPtr++;
+            voice.Instrument = SrcnTable[*voice.CurrentPtr];    // $ac0
+            voice.CurrentPtr++; // $acb
             return 1;           // $add
         }
 
@@ -593,21 +589,21 @@
         private int SetVolume(VoiceParams voice)
         {
             voice.Duration = 1; // $adf
-            voice.SequencePtr++;
-            if (isMonaural)      // $ae7
+            voice.CurrentPtr++;
+            if (isMonoral)      // $ae7
             {
                 // $aeb
-                sbyte volume = (sbyte)((voice.SequencePtr[0] + voice.SequencePtr[1]) >> 1);
+                sbyte volume = (sbyte)(((sbyte)voice.CurrentPtr[0] + (sbyte)voice.CurrentPtr[1]) >> 1);
                 voice.VolumeL = voice.VolumeR = volume;     // $af2
             }
             else
             {
-                voice.VolumeL = (sbyte)voice.SequencePtr[0]; // $afe
-                voice.VolumeR = (sbyte)voice.SequencePtr[1]; // $b03
+                voice.VolumeL = (sbyte)voice.CurrentPtr[0]; // $afe
+                voice.VolumeR = (sbyte)voice.CurrentPtr[1]; // $b03
             }
 
             // $ace
-            voice.SequencePtr += 2;
+            voice.CurrentPtr += 2;
             return 1;
         }
 
@@ -619,8 +615,8 @@
             voice.Duration = 1;     // $b10
 
             // $b18
-            ushort address = *(ushort*)(voice.SequencePtr + 1);
-            voice.SequencePtr = voice.ID < PhysicalVoiceCount 
+            ushort address = *(ushort*)voice.CurrentPtr;
+            voice.CurrentPtr = voice.ID < PhysicalVoiceCount 
                 ? sequenceData + address - SequenceEntry 
                 : sfxData + address - SfxEntry;
             return 1;   // $b21
@@ -632,11 +628,11 @@
         private int Call(VoiceParams voice) 
         {
             voice.Duration = 1;     // $b25
-            voice.CallStack.Push(((nuint)voice.SequencePtr, voice.SequencePtr[1])); // $b2d
+            voice.CallStack.Push(((nuint)voice.CurrentPtr, voice.CurrentPtr[1])); // $b2d
             
             // $b4e
-            ushort address = *(ushort*)(voice.SequencePtr + 2);
-            voice.SequencePtr = voice.ID < PhysicalVoiceCount
+            ushort address = *(ushort*)(voice.CurrentPtr + 2);
+            voice.CurrentPtr = voice.ID < PhysicalVoiceCount
                 ? sequenceData + address - SequenceEntry
                 : sfxData + address - SfxEntry;
             return 1;   // $b56
@@ -649,13 +645,13 @@
         {
             voice.Duration = 1; // $b5a
             (nuint ptr, byte count) = voice.CallStack.Pop();
-            voice.SequencePtr = (byte*)ptr;  // $b66
+            voice.CurrentPtr = (byte*)ptr;  // $b66
             if (--count != 0)       // $b73
             {
 
                 // $b79
                 ushort address = *(ushort*)(ptr + 2);
-                voice.SequencePtr = voice.ID < PhysicalVoiceCount
+                voice.CurrentPtr = voice.ID < PhysicalVoiceCount
                     ? sequenceData + address - SequenceEntry
                     : sfxData + address - SfxEntry;
                 voice.CallStack.Push((ptr, count)); // $b8c
@@ -663,7 +659,7 @@
             else
             {
                 // $b99
-                voice.SequencePtr = (byte*)ptr + 4;
+                voice.CurrentPtr = (byte*)ptr + 4;
             }
             return 1;
         }
@@ -674,17 +670,17 @@
         private int EnableDefaultDuration(VoiceParams voice) 
         {
             voice.Duration = 1;         // $ba0
-            voice.SequencePtr++;
+            voice.CurrentPtr++;
             if (voice.UseLongDuration)  // $bad
             {
                 // $baa, $bb2
-                voice.DefaultDuration = (ushort)((voice.SequencePtr[0] << 8) | voice.SequencePtr[1]);
-                voice.SequencePtr+=2;    // $bbf
+                voice.DefaultDuration = (ushort)((voice.CurrentPtr[1] << 8) | voice.CurrentPtr[0]);
+                voice.CurrentPtr+=2;    // $bbf
             }
             else 
             {
-                voice.DefaultDuration = *voice.SequencePtr;  // $baa
-                voice.SequencePtr++;     // $bbf
+                voice.DefaultDuration = *voice.CurrentPtr;  // $baa
+                voice.CurrentPtr++;     // $bbf
             }
             return 1;
         }
@@ -692,11 +688,11 @@
         /// <summary>
         /// $bc4: vcmd 7 - ディレーション固定解除
         /// </summary>
-        private int DisableDefaultDuration(VoiceParams voice) 
+        private int DisableDefautDuration(VoiceParams voice) 
         {
             voice.DefaultDuration = 0;  // $bc5
             voice.Duration = 1;         // $c44
-            voice.SequencePtr++;         // $c4e
+            voice.CurrentPtr++;         // $c4e
             return 1;
         }
 
@@ -705,13 +701,13 @@
         /// </summary>
         private int EnablePitchBendUp(VoiceParams voice) 
         {
-            InitPitchBend(voice,
-                voice.SequencePtr[1],    // $be1
-                voice.SequencePtr[2],    // $be7
-                voice.SequencePtr[3],    // $bed
-                (sbyte)voice.SequencePtr[4],     // $bf3
-                voice.SequencePtr[5]);   // $bf9
-            voice.SequencePtr += 6;      // $cfe
+            PitchBendHelper(voice,
+                voice.CurrentPtr[1],    // $be1
+                voice.CurrentPtr[2],    // $be7
+                voice.CurrentPtr[3],    // $bed
+                (sbyte)voice.CurrentPtr[4],     // $bf3
+                voice.CurrentPtr[5]);   // $bf9
+            voice.CurrentPtr += 6;      // $cfe
             return 1;
         }
 
@@ -720,13 +716,13 @@
         /// </summary>
         private int EnablePitchBendDown(VoiceParams voice)
         {
-            InitPitchBend(voice,
-                voice.SequencePtr[1],    // $c15
-                voice.SequencePtr[2],    // $c1b
-                voice.SequencePtr[3],    // $c21
-                -(sbyte)voice.SequencePtr[4],    // $c27
-                voice.SequencePtr[5]);   // $c30
-            voice.SequencePtr += 6;      // $c35
+            PitchBendHelper(voice,
+                voice.CurrentPtr[1],    // $c15
+                voice.CurrentPtr[2],    // $c1b
+                voice.CurrentPtr[3],    // $c21
+                -(sbyte)voice.CurrentPtr[4],    // $c27
+                voice.CurrentPtr[3]);   // $c30
+            voice.CurrentPtr += 6;      // $c35
             return 1;
         }
 
@@ -735,9 +731,9 @@
         /// </summary>
         private int DisablePitchBend(VoiceParams voice) 
         {
-            voice.EffectFlags = voice.EffectFlags.ClearFlag(0);     // $c3c
+            voice.Effects = voice.Effects.ClearFlag(0);     // $c3c
             voice.Duration = 1;     // $c44
-            voice.SequencePtr++;     // $c4e
+            voice.CurrentPtr++;     // $c4e
             return 1;
         }
 
@@ -746,10 +742,10 @@
         /// </summary>
         private int SetTempo(VoiceParams voice) 
         {
-            voice.SequencePtr++;
-            tempo = *voice.SequencePtr;  // $c54
+            voice.CurrentPtr++;
+            tempo = *voice.CurrentPtr;  // $c54
             voice.Duration = 1;         // $c58
-            voice.SequencePtr++;         // $c63
+            voice.CurrentPtr++;         // $c63
             return 1;
         }
 
@@ -758,10 +754,10 @@
         /// </summary>
         private int AddTempo(VoiceParams voice) 
         {
-            voice.SequencePtr++;
-            tempo += *voice.SequencePtr; // $c67
+            voice.CurrentPtr++;
+            tempo += *voice.CurrentPtr; // $c67
             voice.Duration = 1;         // $c58
-            voice.SequencePtr++;         // $c63
+            voice.CurrentPtr++;         // $c63
             return 1;
         }
 
@@ -770,12 +766,12 @@
         /// </summary>
         private int EnablePitchLfo(VoiceParams voice) 
         {
-            InitPitchLfo(voice,
-                voice.SequencePtr[1],        // $c84
-                voice.SequencePtr[2],        // $c8a
-                (sbyte)voice.SequencePtr[3], // $c90
+            PitchLfoHelper(voice,
+                voice.CurrentPtr[1],        // $c84
+                voice.CurrentPtr[2],        // $c8a
+                (sbyte)voice.CurrentPtr[3], // $c90
                 0);                         // $c95
-            voice.SequencePtr += 4;          // $c9a
+            voice.CurrentPtr += 4;          // $c9a
             return 1;   // $c9d
         }
 
@@ -784,9 +780,9 @@
         /// </summary>
         private int DisablePitchLfo(VoiceParams voice) 
         {
-            voice.EffectFlags = voice.EffectFlags.ClearFlag(1);   // $ca1
+            voice.Effects = voice.Effects.ClearFlag(1);   // $ca1
             voice.Duration = 1;     // $c44
-            voice.SequencePtr ++;
+            voice.CurrentPtr ++;
             return 1;
         }
 
@@ -795,18 +791,18 @@
         /// </summary>
         private int EnablePitchLfoWithDelay(VoiceParams voice) 
         {
-            InitPitchLfo(voice,
-                voice.SequencePtr[1],        // $cbd
-                voice.SequencePtr[2],        // $cc3
-                (sbyte)voice.SequencePtr[3], // $cc9
-                voice.SequencePtr[4]);       // $ccf
-            voice.SequencePtr += 5;          // $cd4
+            PitchLfoHelper(voice,
+                voice.CurrentPtr[1],        // $cbd
+                voice.CurrentPtr[2],        // $cc3
+                (sbyte)voice.CurrentPtr[3], // $cc9
+                voice.CurrentPtr[4]);       // $ccf
+            voice.CurrentPtr += 5;          // $cd4
             return 1;   // $cd7
         }
 
-        private void InitPitchLfo(VoiceParams voice, byte length, byte rate, sbyte depth, byte delay)
+        private void PitchLfoHelper(VoiceParams voice, byte length, byte rate, sbyte depth, byte delay)
         {
-            voice.EffectFlags = voice.EffectFlags.SetFlag(1);   // $c77, $cad
+            voice.Effects = voice.Effects.SetFlag(1);   // $c77, $cad
             voice.Duration = 1;                         // $c7c, $cb5
             voice.PitchLfoLength = length;              // $c86, $cbf
             voice.PitchLfoRate = rate;                  // $c8c, $cc5
@@ -820,9 +816,9 @@
         private int SetAdsr(VoiceParams voice) 
         {
             voice.Duration = 1;     // $cbd
-            voice.SequencePtr++;
-            voice.Adsr = *(ushort*)voice.SequencePtr;    // $ce3
-            voice.SequencePtr += 2;  // $cee
+            voice.CurrentPtr++;
+            voice.Adsr = *(ushort*)voice.CurrentPtr;    // $ce3
+            voice.CurrentPtr += 2;  // $cee
             return 1;
         }
 
@@ -832,19 +828,18 @@
         private int SetMasterVolume(VoiceParams voice) 
         {
             voice.Duration = 1;     // $cf8
-            if (isMonaural)          // $d00
+            if (isMonoral)          // $d00
             {
-                sbyte vol = (sbyte)((voice.SequencePtr[1] + voice.SequencePtr[2]) >> 1);  // $d04
-                dsp.MasterVolumeL = (sbyte)voice.SequencePtr[1]; // 何故かDSPの左チャンネルだけ値が違う
-                dsp.MasterVolumeR = vol; // $d10
-                mvolL = mvolR = vol;     // $d0d
+                int vol = ((sbyte)voice.CurrentPtr[1] + (sbyte)voice.CurrentPtr[2]) / 2;    // $d04
+                dsp.MasterVolumeL = dsp.MasterVolumeR = (sbyte)vol; // $d10
+                mvolL = mvolR = (sbyte)vol;     // $d0d
             }
             else
             {
-                dsp.MasterVolumeL = mvolL = (sbyte)voice.SequencePtr[1]; // $d15
-                dsp.MasterVolumeR = mvolR = (sbyte)voice.SequencePtr[2]; // $d1d
+                dsp.MasterVolumeL = mvolL = (sbyte)voice.CurrentPtr[1]; // $d15
+                dsp.MasterVolumeR = mvolR = (sbyte)voice.CurrentPtr[2]; // $d1d
             }
-            voice.SequencePtr += 3;  // $d27
+            voice.CurrentPtr += 3;  // $d27
             return 1;
         }
 
@@ -854,9 +849,9 @@
         private int Detune(VoiceParams voice) 
         {
             voice.Duration = 1;     // $d2e
-            voice.SequencePtr++;
-            voice.Tuning = (sbyte)*voice.SequencePtr;    // $d36
-            voice.SequencePtr++;     // $d3a
+            voice.CurrentPtr++;
+            voice.Tuning = (sbyte)*voice.CurrentPtr;    // $d36
+            voice.CurrentPtr++;     // $d3a
             return 1;
         }
 
@@ -866,21 +861,21 @@
         private int Transpose(VoiceParams voice) 
         {
             voice.Duration = 1;     // $d41
-            voice.SequencePtr++;
-            voice.Transpose = (sbyte)*voice.SequencePtr; // $d49
-            voice.SequencePtr++;     // $d4e
+            voice.CurrentPtr++;
+            voice.Transpose = (sbyte)*voice.CurrentPtr; // $d49
+            voice.CurrentPtr++;     // $d4e
             return 1;
         }
 
         /// <summary>
         /// $d54: vcmd 14 - 相対トランスポーズ
         /// </summary>
-        private int TransposeRelative(VoiceParams voice) 
+        private int RelativeTranspose(VoiceParams voice) 
         {
             voice.Duration = 1;     // $d54
-            voice.SequencePtr++;
-            voice.Transpose += (sbyte)*voice.SequencePtr;    // $d5d
-            voice.SequencePtr++;     // $d66
+            voice.CurrentPtr++;
+            voice.Transpose += (sbyte)*voice.CurrentPtr;    // $d5d
+            voice.CurrentPtr++;     // $d66
             return 1;
         }
 
@@ -889,13 +884,13 @@
         /// </summary>
         private int SetEchoParams(VoiceParams voice)
         {
-            voice.SequencePtr++;
-            dsp.Feedback = (sbyte)*voice.SequencePtr;            // $d72
-            voice.SequencePtr++;
-            dsp.EchoVolumeL = evolL = (sbyte)*voice.SequencePtr; // $d76
-            voice.SequencePtr++;
-            dsp.EchoVolumeR = evolR = (sbyte)*voice.SequencePtr; // $d84
-            voice.SequencePtr++;         // $d95
+            voice.CurrentPtr++;
+            dsp.Feedback = (sbyte)*voice.CurrentPtr;            // $d72
+            voice.CurrentPtr++;
+            dsp.EchoVolumeL = evolL = (sbyte)*voice.CurrentPtr; // $d76
+            voice.CurrentPtr++;
+            dsp.EchoVolumeR = evolR = (sbyte)*voice.CurrentPtr; // $d84
+            voice.CurrentPtr++;         // $d95
             dsp.Flags = dspFlags = 0;   // $d8c, $d90 (エコーバッファ書き換え許可)
             return 1;
         }
@@ -908,7 +903,7 @@
             dsp.EchoOn = dsp.EchoOn.SetFlag(voice.ID % PhysicalVoiceCount); // $d9c
             voice.Duration = 1;     // $da6
             voice.EchoOn = true;    // $dae
-            voice.SequencePtr++;     // $db1
+            voice.CurrentPtr++;     // $db1
             return 1;
         }
 
@@ -920,7 +915,7 @@
             dsp.EchoOn = dsp.EchoOn.ClearFlag(voice.ID % PhysicalVoiceCount);   // $db7
             voice.Duration = 1;     // $dc3
             voice.EchoOn = false;   // $dc5
-            voice.SequencePtr++;     // $dce
+            voice.CurrentPtr++;     // $dce
             return 1;
         }
 
@@ -930,9 +925,9 @@
         private int SetFir(VoiceParams voice) 
         {
             voice.Duration = 1;     // $dd4
-            voice.SequencePtr++;
-            dsp.Fir = *(long*)voice.SequencePtr; // $ddc
-            voice.SequencePtr += 8;  // $ded
+            voice.CurrentPtr++;
+            dsp.Fir = *(long*)voice.CurrentPtr; // $ddc
+            voice.CurrentPtr += 8;  // $ded
             return 1;
         }
 
@@ -942,10 +937,10 @@
         private int SetNoiseClock(VoiceParams voice)
         {
             voice.Duration = 1;     // $df4
-            voice.SequencePtr++;
-            noiseClock = *voice.SequencePtr;             // $dfe
+            voice.CurrentPtr++;
+            noiseClock = *voice.CurrentPtr;             // $dfe
             dsp.Flags = (byte)(noiseClock | dspFlags);  // $dfc
-            voice.SequencePtr++;     // $e07
+            voice.CurrentPtr++;     // $e07
             return 1;
         }
 
@@ -956,7 +951,7 @@
         {
             dsp.NoiseOn = dsp.NoiseOn.SetFlag(voice.ID % PhysicalVoiceCount);   // $e0e
             voice.Duration = 1;     // $e18
-            voice.SequencePtr++;     // $e20
+            voice.CurrentPtr++;     // $e20
             return 1;
         }
 
@@ -967,7 +962,7 @@
         {
             dsp.NoiseOn = dsp.NoiseOn.ClearFlag(voice.ID % PhysicalVoiceCount); // $e26
             voice.Duration = 1;     // $e18
-            voice.SequencePtr++;     // $d20
+            voice.CurrentPtr++;     // $d20
             return 1;
         }
 
@@ -1022,11 +1017,11 @@
         private void SetPreset(VoiceParams voice, int id) 
         {
             presets[id] =
-                ((sbyte)voice.SequencePtr[1],    // $e49
-                (sbyte)voice.SequencePtr[2],     // $e4e
-                (ushort)((voice.SequencePtr[3] << 8) | voice.SequencePtr[4]));    // $e53
+                ((sbyte)voice.CurrentPtr[1],    // $e49
+                (sbyte)voice.CurrentPtr[2],     // $e4e
+                (ushort)((voice.CurrentPtr[3] << 8) | voice.CurrentPtr[4]));    // $e53
             voice.Duration = 1;         // $e5d
-            voice.SequencePtr += 5;      // $e65
+            voice.CurrentPtr += 5;      // $e65
         }
 
         /// <summary>
@@ -1084,42 +1079,42 @@
             dsp.Voices[voice.ID % PhysicalVoiceCount].VolumeR = presets[id].r;  // $e88
             dsp.Voices[voice.ID % PhysicalVoiceCount].Adsr = presets[id].adsr;  // $e8e
             voice.Duration = 1; // $ace
-            voice.SequencePtr++;
+            voice.CurrentPtr++;
         }
 
         /// <summary>
         /// $ea2: vcmd 26 - ピッチベンド(下り)
         /// </summary>
-        private int EnableSimplePitchBendDown(VoiceParams voice)
+        private int EnablePitchBendDown2(VoiceParams voice)
         {
-            InitPitchBend(voice,
-                voice.SequencePtr[1],    // $eb3
-                voice.SequencePtr[2],    // $eb9
-                (byte)(voice.SequencePtr[3] << 1),   // $ec4
-                -(sbyte)voice.SequencePtr[4],        // $ec9
-                voice.SequencePtr[3]);   // $ebf
-            voice.SequencePtr += 5;      // $ed1
+            PitchBendHelper(voice,
+                voice.CurrentPtr[1],    // $eb3
+                voice.CurrentPtr[2],    // $eb9
+                (byte)(voice.CurrentPtr[3] << 1),   // $ec4
+                -(sbyte)voice.CurrentPtr[4],        // $ec9
+                voice.CurrentPtr[3]);   // $ebf
+            voice.CurrentPtr += 5;      // $ed1
             return 1;
         }
 
         /// <summary>
         /// $ed7: vcmd 27 - ピッチベンド(上り)
         /// </summary>
-        private int EnableSimplePitchBendUp(VoiceParams voice)
+        private int EnablePitchBendUp2(VoiceParams voice)
         {
-            InitPitchBend(voice,
-                voice.SequencePtr[1],    // $ee8
-                voice.SequencePtr[2],    // $eee
-                (byte)(voice.SequencePtr[3] << 1),   // $ef9
-                (sbyte)voice.SequencePtr[4],        // $efe
-                voice.SequencePtr[3]);   // $ef4
-            voice.SequencePtr += 5;      // $f03
+            PitchBendHelper(voice,
+                voice.CurrentPtr[1],    // $ee8
+                voice.CurrentPtr[2],    // $eee
+                (byte)(voice.CurrentPtr[3] << 1),   // $ef9
+                -(sbyte)voice.CurrentPtr[4],        // $efe
+                voice.CurrentPtr[3]);   // $ef4
+            voice.CurrentPtr += 5;      // $f03
             return 1;
         }
 
-        private static void InitPitchBend(VoiceParams voice, byte delay, byte timeDelta, byte count, int pitchDelta, byte preBendCount)
+        private static void PitchBendHelper(VoiceParams voice, byte delay, byte timeDelta, byte count, int pitchDelta, byte preBendCount)
         {
-            voice.EffectFlags = voice.EffectFlags.SetFlag(0);   // $bd1, $c05, $ea3, $ed8
+            voice.Effects = voice.Effects.SetFlag(0);   // $bd1, $c05, $ea3, $ed8
             voice.Duration = 1;                         // $bd9, $c0d, $eab, $ee0
             voice.PitchBendDelay = delay;               // $be3, $c17, $eb5, $eea
             voice.PitchBendTimeDelta = timeDelta;       // $be9, $c1d, $ebb, $ef0
@@ -1136,7 +1131,7 @@
             // 実際には$f09からvcmd 1とvcmd 2と同じ処理をするコードが直列に配置されている
             // ここではvcmd 1とvcmd 2を呼び出す形に簡略化。
             SetInstrument(voice);
-            voice.SequencePtr--;     // vcmd 2 呼び出し調整用
+            voice.CurrentPtr--;     // vcmd 2 呼び出し調整用
             SetVolume(voice);       // ポインタは正しい位置(次のコマンド)を指している
             return 1;
         }
@@ -1147,9 +1142,9 @@
         private int FadeOut(VoiceParams voice)
         {
             voice.Duration = 1;     // $f48
-            voice.SequencePtr++;
-            fadeStep = *voice.SequencePtr;   // $f51
-            voice.SequencePtr++;     // $f55
+            voice.CurrentPtr++;
+            fadeStep = *voice.CurrentPtr;   // $f51
+            voice.CurrentPtr++;     // $f55
             return 1;
         }
 
@@ -1159,9 +1154,9 @@
         private int SetTimer0(VoiceParams voice) 
         {
             voice.Duration = 1;     // $f5b
-            voice.SequencePtr++;
-            t0Target = *voice.SequencePtr;   // $f63
-            voice.SequencePtr++;     // $67
+            voice.CurrentPtr++;
+            t0Target = *voice.CurrentPtr;   // $f63
+            voice.CurrentPtr++;     // $67
             return 1;
         }
 
@@ -1172,7 +1167,7 @@
         {
             voice.UseLongDuration = true;   // $f70
             voice.Duration = 1;             // $f73
-            voice.SequencePtr++;             // $f7a
+            voice.CurrentPtr++;             // $f7a
             return 1;
         }
 
@@ -1183,7 +1178,7 @@
         {
             voice.Duration = 1;             // $f7e
             voice.UseLongDuration = false;  // $f87
-            voice.SequencePtr++;             // $f7a
+            voice.CurrentPtr++;             // $f7a
             return 1;
         }
 
@@ -1193,9 +1188,9 @@
         private int TableJump(VoiceParams voice) 
         {
             voice.Duration = 1;     // $f8e
-            voice.SequencePtr++;
-            ushort address = ((ushort*)voice.SequencePtr)[jumpCondition];    // $f96
-            voice.SequencePtr = voice.ID < PhysicalVoiceCount
+            voice.CurrentPtr++;
+            ushort address = ((ushort*)voice.CurrentPtr)[jumpCondition];    // $f96
+            voice.CurrentPtr = voice.ID < PhysicalVoiceCount
                 ? sequenceData + address - SequenceEntry
                 : sfxData + address - SfxEntry;
             return 1;
@@ -1207,9 +1202,9 @@
         private int SetIndex(VoiceParams voice) 
         {
             voice.Duration = 1;     // $fa8
-            voice.SequencePtr++;
-            jumpCondition = *voice.SequencePtr;  // $faf
-            voice.SequencePtr++;     // $fb3
+            voice.CurrentPtr++;
+            jumpCondition = *voice.CurrentPtr;  // $faf
+            voice.CurrentPtr++;     // $fb3
             return 1;
         }
 
@@ -1218,17 +1213,16 @@
         /// </summary>
         private int EnableVolumeLfo(VoiceParams voice) 
         {
-            voice.Duration = 1;     // $fc2
-            voice.EffectFlags = voice.EffectFlags.SetFlag(2);       // $fba
-            voice.SequencePtr++;
-            voice.VolumeLfoLength = *voice.SequencePtr;      // $fca
-            voice.SequencePtr++;
-            voice.VolumeLfoRate = *voice.SequencePtr;        // $fcf
-            voice.SequencePtr++;
-            voice.VolumeLfoDepth=(sbyte)*voice.SequencePtr;  // $fd5
-            voice.SequencePtr++;
-            voice.VolumeLfoDelay=*voice.SequencePtr;         // $fdb
-            voice.SequencePtr++;                             // $fed
+            voice.Effects = voice.Effects.SetFlag(2);       // $fba
+            voice.CurrentPtr++;
+            voice.VolumeLfoLength = *voice.CurrentPtr;      // $fca
+            voice.CurrentPtr++;
+            voice.VolumeLfoRate = *voice.CurrentPtr;        // $fcf
+            voice.CurrentPtr++;
+            voice.VolumeLfoDepth=(sbyte)*voice.CurrentPtr;  // $fd5
+            voice.CurrentPtr++;
+            voice.VolumeLfoDelay=*voice.CurrentPtr;         // $fdb
+            voice.CurrentPtr++;                             // $fed
             voice.VolumeLfoInitVolL = voice.VolumeL;        // $fe1
             voice.VolumeLfoInitVolR = voice.VolumeR;        // $fe7
             return 1;
@@ -1239,9 +1233,9 @@
         /// </summary>
         private int DisableVolumeLfo(VoiceParams voice) 
         {
-            voice.EffectFlags = voice.EffectFlags.ClearFlag(2);     // $ff3
+            voice.Effects = voice.Effects.ClearFlag(2);     // $ff3
             voice.Duration = 1;     // $c44
-            voice.SequencePtr++;
+            voice.CurrentPtr++;
             return 1;
         }
 
@@ -1295,25 +1289,25 @@
         /// <summary>
         /// $1173: SE再生
         /// </summary>
-        private void PlaySfx(byte sfxID, byte voiceID)
+        private void PlaybackSfx(byte sfxID, byte voiceID)
         {
             voices[voiceID].IsSfxActive = true; // $1175
-            dsp.NoiseOn = dsp.NoiseOn.ClearFlag(voiceID);   // $117a
+            dsp.NoiseOn.ClearFlag(voiceID);     // $117a
             voiceID += 8;   // $1186    (SFX用の論理チャンネルID)
 
             VoiceParams voice = voices[voiceID];
-            voice.ResetForSfx(sfxData, sfxID);
-            dsp.EchoOn = dsp.EchoOn.ClearFlag(voiceID - 8); // $11d4
+            voice.SfxReset(sfxData, sfxID);
+            dsp.EchoOn.ClearFlag(voiceID);      // $11d4
         }
 
         public class VoiceParams
         {
             public int ID { get; init; }
             public ushort Duration { get; set; }    // $3c+x(L), $2c+x(H)
-            public byte* SequencePtr { get; set; }   // $4c+x(L), $5c+x(H)
+            public byte* CurrentPtr { get; set; }   // $4c+x(L), $5c+x(H)
             public sbyte Tuning { get; set; }       // $6c+x
             public ushort Pitch { get; set; }       // $8c+x(L), $7c+x(H)
-            public byte PitchBendTotalCounter { get; set; }     // $9c+x
+            public byte BitchBendTotalCounter { get; set; }     // $9c+x
             public byte PitchLfoCounter { get; set; }           // $ac+x
             public byte PitchLfoDeltaTimeCounter { get; set; }  // $bc+x
             public byte PitchLfoDelayCounter { get; set; }      // $cc+x
@@ -1321,7 +1315,7 @@
             public bool IsActive { get; set; }      // $110+x
             public ushort DefaultDuration { get; set; } // $120+x(L), $130+x(H)
             public sbyte Transpose { get; set; }    // $140+x
-            public byte EffectFlags { get; set; }       // $150+x
+            public byte Effects { get; set; }       // $150+x
             public byte PitchBendDelayCounter { get; set; }     // $160+x
             public sbyte PitchBendDelta { get; set; }           // $170+x
             public byte PitchBendPreBendCounter { get; set; }   // $180+x
@@ -1358,11 +1352,11 @@
             {
                 Duration = 1;               // $1123
                 IsActive = true;            // $1127
-                SequencePtr = sequence + ((ushort*)sequence)[ID] - SequenceEntry;    // $112a
+                CurrentPtr = sequence + ((ushort*)sequence)[ID] - SequenceEntry;    // $112a
                 CallStack.Clear();          // $1134
                 UseLongDuration = false;    // $1138 
                 DefaultDuration = 0;        // $113f
-                EffectFlags = 0;                // $1145 
+                Effects = 0;                // $1145 
                 Tuning = 0;                 // $1148
                 Transpose = 0;              // $114a
                 IsSfxActive = false;        // $114d
@@ -1371,14 +1365,14 @@
             /// <summary>
             /// $118b: チャンネル初期化(効果音)
             /// </summary>
-            public void ResetForSfx(byte* sfxData, byte sfxID)
+            public void SfxReset(byte* sfxData, byte sfxID)
             {
                 CallStack.Clear();          // $118b
                 IsActive = true;            // $1192
                 DefaultDuration = 0;        // $1197
                 UseLongDuration = false;    // $119f
                 IsSfxActive = false;        // $11a2
-                EffectFlags = 0;                // $11a5
+                Effects = 0;                // $11a5
                 Transpose = 0;              // $11a8
                 Tuning = 0;                 // $11ab
                 Adsr = 0;                   // $11ad
@@ -1386,7 +1380,7 @@
                 VolumeL = VolumeLfoInitVolL = 0x7f; // $11b8, $11be
                 VolumeR = VolumeLfoInitVolR = 0x7f; // $11bb, $11c1
 
-                SequencePtr = sfxData + ((ushort*)sfxData)[sfxID] - SfxEntry;    // $1173, $11c4
+                CurrentPtr = sfxData + ((ushort*)sfxData)[sfxID] - SfxEntry;    // $1173, $11c4
                 Duration = 2;               // $119d, $11d0
             }
         }

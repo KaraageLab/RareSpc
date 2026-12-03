@@ -86,7 +86,7 @@
         /// <summary>
         /// 音声チャンネルのパラメータ
         /// </summary>
-        public Voice[] Voices { get; } = new Voice[8];
+        public Voice[] Voices { get; } = [new(), new(), new(), new(), new(), new(), new(), new()];
 
         public class Voice
         {
